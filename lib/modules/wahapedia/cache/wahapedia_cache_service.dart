@@ -26,8 +26,14 @@ class WahapediaCacheService {
   String get _cacheDirPath => p.join(_storageRoot, _cacheDir);
   String get _metaPath => p.join(_cacheDirPath, 'meta.json');
 
-  String _factionPath(String factionId) =>
-      p.join(_cacheDirPath, '$factionId.json');
+  /// Throws [ArgumentError] if [factionId] is empty or contains path-unsafe characters.
+  String _factionPath(String factionId) {
+    if (factionId.isEmpty) throw ArgumentError.value(factionId, 'factionId', 'must not be empty');
+    if (!RegExp(r'^[A-Za-z0-9_\-]+$').hasMatch(factionId)) {
+      throw ArgumentError.value(factionId, 'factionId', 'must contain only alphanumerics, hyphens, or underscores');
+    }
+    return p.join(_cacheDirPath, '$factionId.json');
+  }
 
   // --- Write ---
 
@@ -36,11 +42,13 @@ class WahapediaCacheService {
     final dir = Directory(_cacheDirPath);
     await dir.create(recursive: true);
 
-    // Write faction files first so they are on disk before meta confirms them.
+    // Write faction files atomically via tmp→rename so a mid-write crash does
+    // not leave a truncated file that silently drops the faction on next boot.
     for (final faction in factions) {
-      final json = _factionToJson(faction);
-      await File(_factionPath(faction.factionId))
-          .writeAsString(jsonEncode(json), flush: true);
+      final target = _factionPath(faction.factionId);
+      final tmp = File('$target.tmp');
+      await tmp.writeAsString(jsonEncode(_factionToJson(faction)), flush: true);
+      await tmp.rename(target);
     }
 
     // Write meta atomically via a temp file so a mid-write crash leaves the

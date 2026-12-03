@@ -42,7 +42,19 @@ class WahapediaFetcher {
 
   Future<String> _fetchFile(String filename) async {
     final uri = Uri.parse('$_base/$filename');
-    final response = await _client.get(uri);
+    late http.Response response;
+    try {
+      response = await _client.get(uri).timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => throw WahapediaFetchException(
+          'Timed out fetching $filename after 30 seconds',
+        ),
+      );
+    } on WahapediaFetchException {
+      rethrow;
+    } catch (e) {
+      throw WahapediaFetchException('Network error fetching $filename: $e');
+    }
     if (response.statusCode != 200) {
       throw WahapediaFetchException(
         'Failed to fetch $filename: HTTP ${response.statusCode}',
