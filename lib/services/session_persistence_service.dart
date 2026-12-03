@@ -91,7 +91,7 @@ class PersistedSession {
   final String? branch;
 
   /// Stable SourceLocator.sourceKey for boot-time reconstruction
-  /// and GitHubSyncStateService lookup.
+  /// and source key lookup.
   final String? sourceKey;
 
   /// Cached {targetId → localPath} mapping for dependencies.

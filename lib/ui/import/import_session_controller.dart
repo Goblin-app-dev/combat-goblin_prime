@@ -3,22 +3,48 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'package:combat_goblin_prime/modules/m1_acquire/m1_acquire.dart';
-import 'package:combat_goblin_prime/modules/m1_acquire/services/preflight_scan_service.dart';
 import 'package:combat_goblin_prime/modules/m2_parse/m2_parse.dart';
 import 'package:combat_goblin_prime/modules/m3_wrap/m3_wrap.dart';
 import 'package:combat_goblin_prime/modules/m4_link/m4_link.dart';
 import 'package:combat_goblin_prime/modules/m5_bind/m5_bind.dart';
 import 'package:combat_goblin_prime/modules/m9_index/m9_index.dart';
-import 'package:combat_goblin_prime/services/bsd_resolver_service.dart';
-import 'package:combat_goblin_prime/services/github_sync_state.dart';
 import 'package:combat_goblin_prime/services/session_persistence_service.dart';
 
 export 'package:combat_goblin_prime/modules/m1_acquire/models/source_locator.dart'
     show SourceLocator;
-export 'package:combat_goblin_prime/services/bsd_resolver_service.dart'
-    show BsdResolverException, BsdResolverErrorCode, RepoTreeEntry, RepoTreeResult;
 export 'package:combat_goblin_prime/services/session_persistence_service.dart'
     show PersistedSession, SessionPersistenceService;
+
+// ---------------------------------------------------------------------------
+// Minimal data types formerly provided by BsdResolverService.
+// Downloads UI references these; they will be replaced by Wahapedia types in
+// Phase 2 when the import flow is rebuilt.
+// ---------------------------------------------------------------------------
+
+class RepoTreeEntry {
+  final String path;
+  final String? blobSha;
+  const RepoTreeEntry({required this.path, this.blobSha});
+}
+
+class RepoTreeResult {
+  final List<RepoTreeEntry> entries;
+  final DateTime fetchedAt;
+  const RepoTreeResult({required this.entries, required this.fetchedAt});
+  List<RepoTreeEntry> get catalogFiles =>
+      entries.where((e) => e.path.endsWith('.cat')).toList();
+  Map<String, String> get pathToBlobSha => {
+        for (final e in entries)
+          if (e.blobSha != null) e.path: e.blobSha!,
+      };
+}
+
+class BsdResolverException implements Exception {
+  final String userMessage;
+  const BsdResolverException(this.userMessage);
+  @override
+  String toString() => 'BsdResolverException: $userMessage';
+}
 
 // FactionOption is defined in this file and available to all importers.
 
@@ -278,15 +304,6 @@ class ImportSessionController extends ChangeNotifier {
     return name.endsWith('.gst') ? name.substring(0, name.length - 4) : name;
   }
 
-  /// Selected primary catalogs (max [kMaxSelectedCatalogs]).
-  List<SelectedFile> _selectedCatalogs = const [];
-  List<SelectedFile> get selectedCatalogs => List.unmodifiable(_selectedCatalogs);
-
-  /// Legacy accessor for single-catalog compatibility.
-  /// Returns the first selected catalog, or null if none selected.
-  @Deprecated('Use selectedCatalogs instead for multi-catalog support')
-  SelectedFile? get primaryCatalogFile =>
-      _selectedCatalogs.isNotEmpty ? _selectedCatalogs.first : null;
 
   // --- Build State ---
 
@@ -299,70 +316,24 @@ class ImportSessionController extends ChangeNotifier {
   String? _errorMessage;
   String? get errorMessage => _errorMessage;
 
-  // --- Dependency Resolution ---
-
-  List<String> _missingTargetIds = const [];
-  List<String> get missingTargetIds => _missingTargetIds;
-
-  /// Progress: found X / needed Y during dependency resolution.
-  int _resolvedCount = 0;
-  int get resolvedCount => _resolvedCount;
-
   // --- Cached Bundles ---
-
-  /// Raw bundles per selected catalog (keyed by catalog rootId or index).
-  final Map<String, RawPackBundle> _rawBundles = {};
-  Map<String, RawPackBundle> get rawBundles => Map.unmodifiable(_rawBundles);
-
-  /// Bound bundles per selected catalog.
-  final Map<String, BoundPackBundle> _boundBundles = {};
-  Map<String, BoundPackBundle> get boundBundles => Map.unmodifiable(_boundBundles);
 
   /// Index bundles per selected catalog.
   final Map<String, IndexBundle> _indexBundles = {};
   Map<String, IndexBundle> get indexBundles => Map.unmodifiable(_indexBundles);
-
-  /// Legacy accessor for single-bundle compatibility.
-  @Deprecated('Use rawBundles instead for multi-catalog support')
-  RawPackBundle? get rawBundle =>
-      _rawBundles.isNotEmpty ? _rawBundles.values.first : null;
-
-  /// Legacy accessor for single-bundle compatibility.
-  @Deprecated('Use boundBundles instead for multi-catalog support')
-  BoundPackBundle? get boundBundle =>
-      _boundBundles.isNotEmpty ? _boundBundles.values.first : null;
-
-  /// Legacy accessor for single-bundle compatibility.
-  @Deprecated('Use indexBundles instead for multi-catalog support')
-  IndexBundle? get indexBundle =>
-      _indexBundles.isNotEmpty ? _indexBundles.values.first : null;
 
   // --- Resolved Dependencies Cache ---
 
   /// Cached dependency bytes resolved during this session.
   /// Maps targetId → bytes.
   final Map<String, Uint8List> _resolvedDependencies = {};
-  Map<String, Uint8List> get resolvedDependencies =>
-      Map.unmodifiable(_resolvedDependencies);
 
   // --- Source Locator ---
 
   SourceLocator? _sourceLocator;
   SourceLocator? get sourceLocator => _sourceLocator;
 
-  // --- Cached Repo Tree ---
-
-  /// Most recent result from [loadRepoCatalogTree].
-  ///
-  /// Used by [FactionPickerScreen] and [DownloadsScreen] to derive faction
-  /// lists without re-fetching. Null until first successful tree fetch.
-  RepoTreeResult? _cachedRepoTree;
-  RepoTreeResult? get cachedRepoTree => _cachedRepoTree;
-
   /// Sets [_sourceLocator] directly, for use in tests only.
-  ///
-  /// In production, [_sourceLocator] is always set via
-  /// [importFromGitHub] or [fetchAndSetGameSystem].
   @visibleForTesting
   void setSourceLocatorForTesting(SourceLocator locator) {
     _sourceLocator = locator;
@@ -370,13 +341,11 @@ class ImportSessionController extends ChangeNotifier {
 
   // --- Services ---
 
-  final BsdResolverService _bsdResolver;
   SessionPersistenceService? _persistenceService;
-  GitHubSyncStateService? _gitHubSyncStateService;
 
-  // --- Rate Limit State ---
+  // --- Resolver Error State ---
 
-  /// Last resolver error encountered (for UI display).
+  /// Last resolver error (for UI display). Null until a fetch method fails.
   BsdResolverException? _resolverError;
   BsdResolverException? get resolverError => _resolverError;
 
@@ -497,23 +466,11 @@ class ImportSessionController extends ChangeNotifier {
 
   ImportSessionController({
     Directory? appDataRoot,
-    BsdResolverService? bsdResolver,
     SessionPersistenceService? persistenceService,
-    GitHubSyncStateService? gitHubSyncStateService,
     AcquireService Function(Directory? appDataRoot)? acquireServiceFactory,
   })  : _appDataRoot = appDataRoot,
-        _bsdResolver = bsdResolver ?? BsdResolverService(),
         _persistenceService = persistenceService,
-        _gitHubSyncStateService = gitHubSyncStateService,
         _acquireServiceFactory = acquireServiceFactory;
-
-  /// Sets the [GitHubSyncStateService] for SHA-based update detection.
-  ///
-  /// Called from bootstrap before [initPersistenceAndRestore] so that the
-  /// subsequent [checkForUpdatesAsync] has a service to query.
-  void setGitHubSyncStateService(GitHubSyncStateService service) {
-    _gitHubSyncStateService = service;
-  }
 
   /// Sets the persistence service and checks for existing session.
   Future<void> initPersistence(SessionPersistenceService service) async {
@@ -698,101 +655,7 @@ class ImportSessionController extends ChangeNotifier {
   }
 
   Future<void> _performUpdateCheck() async {
-    if (_sourceLocator == null) return;
-    try {
-      final tree = await _bsdResolver.fetchRepoTree(_sourceLocator!);
-      if (tree == null) {
-        _updateCheckStatus = UpdateCheckStatus.failed;
-        _changedRepoPaths = const [];
-        _updateAffectsGameSystem = false;
-        _affectedSlotsForUpdate = const [];
-        _lastUpdateCheckAt = DateTime.now();
-        notifyListeners();
-        return;
-      }
-      final service = _gitHubSyncStateService;
-      if (service == null) {
-        _updateCheckStatus = UpdateCheckStatus.failed;
-        _changedRepoPaths = const [];
-        _updateAffectsGameSystem = false;
-        _affectedSlotsForUpdate = const [];
-        _lastUpdateCheckAt = DateTime.now();
-        notifyListeners();
-        return;
-      }
-      final syncState = await service.loadState();
-      final repoState = syncState.repos[_sourceLocator!.sourceKey];
-      if (repoState == null) {
-        _updateCheckStatus = UpdateCheckStatus.failed;
-        _changedRepoPaths = const [];
-        _updateAffectsGameSystem = false;
-        _affectedSlotsForUpdate = const [];
-        _lastUpdateCheckAt = DateTime.now();
-        notifyListeners();
-        return;
-      }
-
-      // Build path→blobSha map from the fresh tree.
-      final treeShas = tree.pathToBlobSha;
-
-      // Determine changed paths from tracked files:
-      //   - tracked file absent from tree → changed (treat as deleted/moved)
-      //   - tracked file in tree with different SHA → changed
-      //   - tree paths not tracked → ignored
-      final changed = <String>{};
-      for (final tracked in repoState.trackedFiles.values) {
-        final treeSha = treeShas[tracked.repoPath];
-        if (treeSha == null || treeSha != tracked.blobSha) {
-          changed.add(tracked.repoPath);
-        }
-      }
-
-      final sortedChanged = changed.toList()..sort();
-      _changedRepoPaths = List.unmodifiable(sortedChanged);
-      _computeAffectedSlotsFromChangedPaths(sortedChanged);
-
-      if (sortedChanged.isEmpty) {
-        _updateCheckStatus = UpdateCheckStatus.upToDate;
-      } else {
-        _updateCheckStatus = UpdateCheckStatus.updatesAvailable;
-      }
-      _lastUpdateCheckAt = DateTime.now();
-      notifyListeners();
-    } catch (_) {
-      _updateCheckStatus = UpdateCheckStatus.failed;
-      _changedRepoPaths = const [];
-      _updateAffectsGameSystem = false;
-      _affectedSlotsForUpdate = const [];
-      _lastUpdateCheckAt = DateTime.now();
-      notifyListeners();
-    }
-  }
-
-  /// Maps [changedPaths] to affected slots and game system flag.
-  ///
-  /// Game system is affected if any path in [changedPaths] ends with `.gst`.
-  /// When the game system changes, all non-empty slots are affected (since
-  /// every slot rebuild depends on the game system).
-  /// Otherwise only slots whose [SlotState.catalogPath] is in [changedPaths]
-  /// are affected.
-  ///
-  /// Results are stable-sorted ascending by slot index.
-  void _computeAffectedSlotsFromChangedPaths(List<String> changedPaths) {
-    _updateAffectsGameSystem = changedPaths.any((p) => p.endsWith('.gst'));
-    final changedSet = changedPaths.toSet();
-
-    final affected = <int>[];
-    for (var i = 0; i < _slots.length; i++) {
-      final s = _slots[i];
-      if (s.status == SlotStatus.empty || s.catalogPath == null) continue;
-      // When gst changed, all non-empty slots need rebuild.
-      // Otherwise only slots whose primary cat is in changedPaths.
-      if (_updateAffectsGameSystem || changedSet.contains(s.catalogPath)) {
-        affected.add(i);
-      }
-    }
-    affected.sort();
-    _affectedSlotsForUpdate = List.unmodifiable(affected);
+    // No-op until Phase 2 (Wahapedia import replaces BSD resolver).
   }
 
   /// Applies pending updates for all affected components.
@@ -815,99 +678,7 @@ class ImportSessionController extends ChangeNotifier {
   ///
   /// [isUpdating] is true for the duration; UI should show "Updating…" state.
   Future<void> updateNow() async {
-    if (_updateCheckStatus != UpdateCheckStatus.updatesAvailable) return;
-
-    final locator = _sourceLocator;
-    final syncService = _gitHubSyncStateService;
-    if (locator == null || syncService == null) {
-      _errorMessage = 'Cannot update: no repository configured.';
-      notifyListeners();
-      return;
-    }
-
-    _isUpdating = true;
-    notifyListeners();
-
-    try {
-      // Fetch a fresh tree to get the updated SHAs.
-      final tree = await _bsdResolver.fetchRepoTree(locator);
-      if (tree == null) {
-        _errorMessage = 'Update failed: could not fetch repository.';
-        return;
-      }
-
-      // Re-fetch game system if it changed.
-      if (_updateAffectsGameSystem) {
-        final gstPath = _changedRepoPaths.firstWhere(
-          (p) => p.endsWith('.gst'),
-          orElse: () => '',
-        );
-        if (gstPath.isNotEmpty) {
-          await fetchAndSetGameSystem(locator, gstPath);
-          final sha = tree.pathToBlobSha[gstPath];
-          if (sha != null) {
-            try {
-              await syncService.updateTrackedFile(
-                locator.sourceKey,
-                TrackedFile(
-                  repoPath: gstPath,
-                  fileType: 'gst',
-                  blobSha: sha,
-                  lastCheckedAt: DateTime.now().toUtc(),
-                ),
-              );
-            } catch (_) {
-              // Non-fatal: next check will re-detect the diff.
-            }
-          }
-        }
-      }
-
-      // Sequential slot updates — slot 0 completes before slot 1 begins.
-      for (final slotIdx in _affectedSlotsForUpdate) {
-        final s = _slots[slotIdx];
-        if (s.status == SlotStatus.empty || s.catalogPath == null) continue;
-
-        final slotLocator = s.sourceLocator ?? locator;
-        final faction = FactionOption(
-          displayName: s.catalogName ?? s.catalogPath!.split('/').last,
-          primaryPath: s.catalogPath!,
-        );
-
-        // loadFactionIntoSlot manages its own fetching, ready, and loadSlot.
-        await loadFactionIntoSlot(slotIdx, faction, slotLocator);
-
-        // On success: update the stored SHA so the next check is clean.
-        if (_slots[slotIdx].status == SlotStatus.loaded) {
-          final sha = tree.pathToBlobSha[s.catalogPath!];
-          if (sha != null) {
-            try {
-              await syncService.updateTrackedFile(
-                locator.sourceKey,
-                TrackedFile(
-                  repoPath: s.catalogPath!,
-                  fileType: 'cat',
-                  blobSha: sha,
-                  lastCheckedAt: DateTime.now().toUtc(),
-                ),
-              );
-            } catch (_) {
-              // Non-fatal: next check will re-detect the diff.
-            }
-          }
-        }
-        // Slot failure is non-fatal — loop continues to the next slot.
-      }
-
-      // Clear pending diff state.
-      _updateCheckStatus = UpdateCheckStatus.upToDate;
-      _changedRepoPaths = const [];
-      _affectedSlotsForUpdate = const [];
-      _updateAffectsGameSystem = false;
-    } finally {
-      _isUpdating = false;
-      notifyListeners();
-    }
+    // No-op until Phase 2 (Wahapedia import replaces BSD resolver).
   }
 
   Future<void> _checkForPersistedSession() async {
@@ -918,17 +689,6 @@ class ImportSessionController extends ChangeNotifier {
     _hasPersistedSession = session != null;
     notifyListeners();
   }
-
-  /// Sets the GitHub Personal Access Token for authenticated requests.
-  ///
-  /// Token is stored in memory only - not persisted.
-  void setAuthToken(String? token) {
-    _bsdResolver.setAuthToken(token);
-    notifyListeners();
-  }
-
-  /// Returns true if an auth token is configured.
-  bool get hasAuthToken => _bsdResolver.hasAuthToken;
 
   // --- GitHub Import Methods ---
 
@@ -944,27 +704,8 @@ class ImportSessionController extends ChangeNotifier {
   Future<RepoTreeResult?> loadRepoCatalogTree(
     SourceLocator sourceLocator,
   ) async {
-    _resolverError = null;
-    final result = await _bsdResolver.fetchRepoTree(sourceLocator);
-    if (_bsdResolver.lastError != null) {
-      _resolverError = _bsdResolver.lastError;
-      notifyListeners();
-      return null;
-    }
-    if (result == null) return null;
-    // Return entries sorted lexicographically by path (determinism requirement).
-    final sortedEntries = result.entries.toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
-    final sorted = RepoTreeResult(
-      entries: sortedEntries,
-      fetchedAt: result.fetchedAt,
-    );
-    // Cache tree, locator, and last-sync timestamp.
-    _cachedRepoTree = sorted;
-    _sourceLocator = sourceLocator;
-    _lastSyncAt = sorted.fetchedAt;
-    notifyListeners();
-    return sorted;
+    // No-op until Phase 2 (Wahapedia import replaces BSD resolver).
+    return null;
   }
 
   // --- Faction Picker Helpers ---
@@ -1117,86 +858,16 @@ class ImportSessionController extends ChangeNotifier {
     FactionOption faction,
     SourceLocator locator,
   ) async {
-    assert(slot >= 0 && slot < kMaxSelectedCatalogs, 'Invalid slot index');
-
+    // Not implemented — data source replaced in Phase 2 (Wahapedia import).
     _setSlot(
       slot,
       SlotState(
-        status: SlotStatus.fetching,
+        status: SlotStatus.error,
         catalogPath: faction.primaryPath,
         catalogName: faction.displayName,
-        sourceLocator: locator,
+        errorMessage: 'Import not yet implemented. Update in progress.',
       ),
     );
-
-    final bytes = await _bsdResolver.fetchFileByPath(locator, faction.primaryPath);
-    if (bytes == null) {
-      _setSlot(
-        slot,
-        _slots[slot].copyWith(
-          status: SlotStatus.error,
-          errorMessage: _bsdResolver.lastError?.userMessage ?? 'Download failed',
-        ),
-      );
-      return;
-    }
-
-    // Pre-flight scan for catalogueLink deps, recursive (BFS, cycle-safe).
-    // Deps-of-deps are also fetched so that slot loading never fails because
-    // a transitive dependency is missing.
-    try {
-      final visited = <String>{};
-      final primaryPreflight = await PreflightScanService().scanBytes(
-        bytes: bytes,
-        fileType: SourceFileType.cat,
-      );
-      final toProcess = <String>[
-        for (final d in primaryPreflight.importDependencies)
-          if (visited.add(d.targetId)) d.targetId,
-      ];
-      while (toProcess.isNotEmpty) {
-        final targetId = toProcess.removeLast();
-        if (!_resolvedDependencies.containsKey(targetId)) {
-          final depBytes = await _bsdResolver.fetchCatalogBytes(
-            sourceLocator: locator,
-            targetId: targetId,
-          );
-          if (depBytes != null) {
-            _resolvedDependencies[targetId] = depBytes;
-          }
-        }
-        final depBytes = _resolvedDependencies[targetId];
-        if (depBytes != null) {
-          try {
-            final depPreflight = await PreflightScanService().scanBytes(
-              bytes: depBytes,
-              fileType: SourceFileType.cat,
-            );
-            for (final transitive in depPreflight.importDependencies) {
-              if (visited.add(transitive.targetId)) {
-                toProcess.add(transitive.targetId);
-              }
-            }
-          } catch (_) {
-            // Malformed dep: skip transitive scan; dep itself is still cached.
-          }
-        }
-      }
-    } catch (_) {
-      // Non-fatal; _autoResolveSlotDeps handles stragglers.
-    }
-
-    _setSlot(
-      slot,
-      _slots[slot].copyWith(
-        status: SlotStatus.ready,
-        fetchedBytes: bytes,
-      ),
-    );
-
-    if (_gameSystemFile != null) {
-      await loadSlot(slot);
-    }
   }
 
   /// Fetches a .gst file from GitHub and sets it as the game system.
@@ -1207,259 +878,13 @@ class ImportSessionController extends ChangeNotifier {
     SourceLocator locator,
     String gstPath,
   ) async {
-    _status = ImportStatus.preparing;
-    _statusMessage = 'Downloading game system...';
-    _errorMessage = null;
-    _resolverError = null;
+    // Not implemented — data source replaced in Phase 2 (Wahapedia import).
+    _resolverError = const BsdResolverException('Import not yet implemented.');
     notifyListeners();
-
-    final bytes = await _bsdResolver.fetchFileByPath(locator, gstPath);
-    if (bytes == null) {
-      _resolverError = _bsdResolver.lastError;
-      _status = ImportStatus.failed;
-      _errorMessage =
-          _resolverError?.userMessage ?? 'Failed to download game system.';
-      _statusMessage = null;
-      notifyListeners();
-      return false;
-    }
-
-    _gameSystemFile = SelectedFile(
-      fileName: gstPath.split('/').last,
-      bytes: bytes,
-    );
-    _sourceLocator = locator;
-    _status = ImportStatus.idle;
-    _statusMessage = null;
-    // Demote any loaded slots back to ready (game system changed)
-    _demoteSlotBuildState();
-    notifyListeners();
-    return true;
-  }
-
-  /// Downloads selected .gst and .cat files from GitHub and runs the pipeline.
-  ///
-  /// Deterministic failure policy:
-  /// - .gst download failure → [ImportStatus.failed], return immediately
-  /// - Any .cat download failure → [ImportStatus.failed], return immediately
-  /// - Dep resolution failure after pipeline → [ImportStatus.resolvingDeps]
-  ///   with missing list stable-sorted; no partial index build
-  ///
-  /// Enforces [kMaxSelectedCatalogs]: throws [ArgumentError] if
-  /// catPaths.length > kMaxSelectedCatalogs.
-  ///
-  /// Catalogs are sorted lexicographically by path before processing,
-  /// ensuring deterministic order regardless of caller-provided ordering.
-  Future<void> importFromGitHub({
-    required SourceLocator sourceLocator,
-    required String gstPath,
-    required List<String> catPaths,
-    required RepoTreeResult repoTree,
-  }) async {
-    if (catPaths.length > kMaxSelectedCatalogs) {
-      throw ArgumentError(
-        'Cannot import more than $kMaxSelectedCatalogs catalogs. '
-        'Got ${catPaths.length}.',
-      );
-    }
-
-    // Sort locally for deterministic processing regardless of input order.
-    final sortedCatPaths = List<String>.of(catPaths)..sort();
-
-    _sourceLocator = sourceLocator;
-    _status = ImportStatus.preparing;
-    _statusMessage = 'Downloading game system...';
-    _errorMessage = null;
-    _resolverError = null;
-    notifyListeners();
-
-    // Download .gst (failure = abort entire flow)
-    final gstBytes =
-        await _bsdResolver.fetchFileByPath(sourceLocator, gstPath);
-    if (gstBytes == null) {
-      _resolverError = _bsdResolver.lastError;
-      _status = ImportStatus.failed;
-      _errorMessage =
-          _resolverError?.userMessage ?? 'Failed to download game system.';
-      _statusMessage = null;
-      notifyListeners();
-      return;
-    }
-
-    // Download each .cat (any failure = abort entire flow)
-    final catFiles = <SelectedFile>[];
-    for (var i = 0; i < sortedCatPaths.length; i++) {
-      final path = sortedCatPaths[i];
-      _statusMessage =
-          'Downloading catalog ${i + 1}/${sortedCatPaths.length}...';
-      notifyListeners();
-
-      final bytes =
-          await _bsdResolver.fetchFileByPath(sourceLocator, path);
-      if (bytes == null) {
-        _resolverError = _bsdResolver.lastError;
-        _status = ImportStatus.failed;
-        _errorMessage = _resolverError?.userMessage ??
-            'Failed to download: ${path.split('/').last}';
-        _statusMessage = null;
-        notifyListeners();
-        return;
-      }
-
-      catFiles.add(SelectedFile(
-        fileName: path.split('/').last,
-        bytes: bytes,
-      ));
-    }
-
-    // Install downloaded files into controller state
-    _gameSystemFile = SelectedFile(
-      fileName: gstPath.split('/').last,
-      bytes: gstBytes,
-    );
-    _selectedCatalogs = List.unmodifiable(catFiles);
-    _rawBundles.clear();
-    _boundBundles.clear();
-    _indexBundles.clear();
-    _resolvedDependencies.clear();
-    _missingTargetIds = const [];
-
-    // Run M1-M9 pipeline for each catalog
-    _statusMessage = 'Building catalogs...';
-    notifyListeners();
-    await attemptBuild();
-
-    // Auto-resolve dependencies if pipeline flagged missing deps
-    if (_status == ImportStatus.resolvingDeps) {
-      await resolveDependencies();
-    }
-
-    // On success, persist sync state with blob SHAs from the provided tree
-    if (_status == ImportStatus.success &&
-        _gitHubSyncStateService != null) {
-      await _persistGitHubSyncState(
-        sourceLocator: sourceLocator,
-        gstPath: gstPath,
-        catPaths: sortedCatPaths,
-        repoTree: repoTree,
-      );
-    }
-  }
-
-  /// Persists GitHub sync state after a successful import.
-  Future<void> _persistGitHubSyncState({
-    required SourceLocator sourceLocator,
-    required String gstPath,
-    required List<String> catPaths,
-    required RepoTreeResult repoTree,
-  }) async {
-    final service = _gitHubSyncStateService;
-    if (service == null) return;
-
-    final now = DateTime.now().toUtc();
-    final pathToBlobSha = repoTree.pathToBlobSha;
-
-    // Ensure repo entry exists before updating individual files
-    await service.updateRepoState(
-      sourceLocator.sourceKey,
-      RepoSyncState(
-        repoUrl: sourceLocator.sourceUrl,
-        branch: sourceLocator.branch ?? 'main',
-        lastTreeFetchAt: repoTree.fetchedAt,
-      ),
-    );
-
-    // Track .gst
-    final gstSha = pathToBlobSha[gstPath];
-    if (gstSha != null) {
-      await service.updateTrackedFile(
-        sourceLocator.sourceKey,
-        TrackedFile(
-          repoPath: gstPath,
-          fileType: 'gst',
-          blobSha: gstSha,
-          lastCheckedAt: now,
-        ),
-      );
-    }
-
-    // Track each .cat
-    for (final path in catPaths) {
-      final sha = pathToBlobSha[path];
-      if (sha != null) {
-        await service.updateTrackedFile(
-          sourceLocator.sourceKey,
-          TrackedFile(
-            repoPath: path,
-            fileType: 'cat',
-            blobSha: sha,
-            lastCheckedAt: now,
-          ),
-        );
-      }
-    }
-
-    // Persist session pack state
-    final primaryRootIds = _selectedCatalogs
-        .map((f) => f.rootId)
-        .whereType<String>()
-        .toList();
-    await service.updateSessionPack(SessionPackState(
-      selectedPrimaryRootIds: primaryRootIds,
-      indexBuiltAt: now,
-    ));
+    return false;
   }
 
   // --- File Selection Methods ---
-
-  void setGameSystemFile(SelectedFile file) {
-    _gameSystemFile = file;
-    _reset();
-    notifyListeners();
-  }
-
-  /// Sets selected catalogs (replaces all).
-  ///
-  /// Throws [ArgumentError] if more than [kMaxSelectedCatalogs] catalogs.
-  void setSelectedCatalogs(List<SelectedFile> catalogs) {
-    if (catalogs.length > kMaxSelectedCatalogs) {
-      throw ArgumentError(
-        'Cannot select more than $kMaxSelectedCatalogs catalogs. '
-        'Got ${catalogs.length}.',
-      );
-    }
-    _selectedCatalogs = List.unmodifiable(catalogs);
-    _reset();
-    notifyListeners();
-  }
-
-  /// Adds a catalog to the selection.
-  ///
-  /// Returns false if already at max capacity.
-  bool addSelectedCatalog(SelectedFile catalog) {
-    if (_selectedCatalogs.length >= kMaxSelectedCatalogs) {
-      return false;
-    }
-    _selectedCatalogs = List.unmodifiable([..._selectedCatalogs, catalog]);
-    _reset();
-    notifyListeners();
-    return true;
-  }
-
-  /// Removes a catalog from the selection by index.
-  void removeSelectedCatalog(int index) {
-    if (index < 0 || index >= _selectedCatalogs.length) return;
-    final updated = List<SelectedFile>.from(_selectedCatalogs)..removeAt(index);
-    _selectedCatalogs = List.unmodifiable(updated);
-    _reset();
-    notifyListeners();
-  }
-
-  /// Legacy single-catalog setter for compatibility.
-  @Deprecated('Use setSelectedCatalogs instead for multi-catalog support')
-  void setPrimaryCatalogFile(SelectedFile file) {
-    setSelectedCatalogs([file]);
-  }
 
   void setSourceLocator(SourceLocator locator) {
     _sourceLocator = locator;
@@ -1469,80 +894,12 @@ class ImportSessionController extends ChangeNotifier {
   /// Clear all state and start fresh.
   void clear() {
     _gameSystemFile = null;
-    _selectedCatalogs = const [];
     _sourceLocator = null;
     _reset();
     notifyListeners();
   }
 
   // --- Per-Slot Methods ---
-
-  /// Assigns a catalog to a slot and immediately fetches its bytes.
-  ///
-  /// Transitions: empty/error/ready → fetching → ready or error.
-  Future<void> assignCatalogToSlot(
-    int slot,
-    String catPath,
-    SourceLocator locator,
-  ) async {
-    assert(slot >= 0 && slot < kMaxSelectedCatalogs, 'Invalid slot index');
-    _setSlot(
-      slot,
-      SlotState(
-        status: SlotStatus.fetching,
-        catalogPath: catPath,
-        catalogName: catPath.split('/').last,
-        sourceLocator: locator,
-      ),
-    );
-
-    final bytes = await _bsdResolver.fetchFileByPath(locator, catPath);
-    if (bytes == null) {
-      _setSlot(
-        slot,
-        _slots[slot].copyWith(
-          status: SlotStatus.error,
-          errorMessage:
-              _bsdResolver.lastError?.userMessage ?? 'Download failed',
-        ),
-      );
-      return;
-    }
-
-    // Scan the catalog for declared catalogueLink dependencies and pre-fetch
-    // any that are not already cached, so the pipeline succeeds on first run.
-    try {
-      final preflight = await PreflightScanService().scanBytes(
-        bytes: bytes,
-        fileType: SourceFileType.cat,
-      );
-      final missingIds = preflight.importDependencies
-          .map((d) => d.targetId)
-          .where((id) => !_resolvedDependencies.containsKey(id))
-          .toList();
-      for (final targetId in missingIds) {
-        final depBytes = await _bsdResolver.fetchCatalogBytes(
-          sourceLocator: locator,
-          targetId: targetId,
-        );
-        if (depBytes != null) {
-          _resolvedDependencies[targetId] = depBytes;
-        }
-        // If a dep can't be fetched, continue — the AcquireFailure +
-        // _autoResolveSlotDeps path will surface and retry it.
-      }
-    } catch (_) {
-      // Scan/fetch errors are non-fatal here; pipeline handles missing deps.
-    }
-
-    _setSlot(
-      slot,
-      _slots[slot].copyWith(
-        status: SlotStatus.ready,
-        fetchedBytes: bytes,
-      ),
-    );
-  }
 
   /// Runs the M2-M9 pipeline for slot [slot].
   ///
@@ -1627,71 +984,11 @@ class ImportSessionController extends ChangeNotifier {
     }
   }
 
-  /// Attempts to auto-resolve missing dependencies for a slot.
-  ///
-  /// On success, caches the resolved bytes and retries loading the slot.
-  /// On partial/total failure, leaves the slot in error with the remaining
-  /// missing list visible for the user.
   Future<void> _autoResolveSlotDeps(
     int slot,
     List<String> missingIds,
   ) async {
-    final locator = _slots[slot].sourceLocator ?? _sourceLocator;
-    if (locator == null) return; // can't resolve without a locator
-
-    var resolved = 0;
-    for (final targetId in missingIds) {
-      if (_resolvedDependencies.containsKey(targetId)) {
-        resolved++;
-        continue;
-      }
-      final bytes = await _bsdResolver.fetchCatalogBytes(
-        sourceLocator: locator,
-        targetId: targetId,
-      );
-      if (_bsdResolver.lastError != null) {
-        // Rate limit or network error — stop resolution, keep error visible
-        _setSlot(
-          slot,
-          _slots[slot].copyWith(
-            errorMessage:
-                'Dependency resolution stopped: '
-                '${_bsdResolver.lastError?.userMessage ?? 'network error'}. '
-                '${missingIds.length - resolved} '
-                'dependenc${(missingIds.length - resolved) == 1 ? 'y' : 'ies'} '
-                'still missing.',
-          ),
-        );
-        return;
-      }
-      if (bytes != null) {
-        _resolvedDependencies[targetId] = bytes;
-        resolved++;
-      }
-    }
-
-    // If all resolved, retry loading the slot
-    if (missingIds.every((id) => _resolvedDependencies.containsKey(id))) {
-      // Transition back to ready so loadSlot can run again
-      _setSlot(
-        slot,
-        _slots[slot].copyWith(
-          status: SlotStatus.ready,
-          errorMessage: null,
-          missingTargetIds: const [],
-        ),
-      );
-      await loadSlot(slot);
-    }
-  }
-
-  /// Loads all slots that are in [SlotStatus.ready].
-  Future<void> loadAllReadySlots() async {
-    for (var i = 0; i < kMaxSelectedCatalogs; i++) {
-      if (_slots[i].status == SlotStatus.ready) {
-        await loadSlot(i);
-      }
-    }
+    // No-op — BSD resolver removed. Slot stays in error; user can retry.
   }
 
   /// Retries loading a slot that failed with bytes still available.
@@ -1786,199 +1083,10 @@ class ImportSessionController extends ChangeNotifier {
     _status = ImportStatus.idle;
     _statusMessage = null;
     _errorMessage = null;
-    _missingTargetIds = const [];
-    _resolvedCount = 0;
-    _rawBundles.clear();
-    _boundBundles.clear();
     _indexBundles.clear();
     _resolvedDependencies.clear();
     _resolverError = null;
     _demoteSlotBuildState();
-  }
-
-  // --- Build Methods ---
-
-  /// Attempts to build bundles for all selected catalogs.
-  ///
-  /// Each selected catalog runs the M1-M9 pipeline independently.
-  /// On missing dependencies, transitions to [ImportStatus.resolvingDeps]
-  /// and populates [missingTargetIds].
-  ///
-  /// On success, runs full pipeline for each catalog and caches IndexBundles.
-  Future<void> attemptBuild() async {
-    if (_gameSystemFile == null || _selectedCatalogs.isEmpty) {
-      _errorMessage = 'Please select a game system and at least one catalog.';
-      _status = ImportStatus.failed;
-      notifyListeners();
-      return;
-    }
-
-    _status = ImportStatus.preparing;
-    _statusMessage = 'Preparing pack storage...';
-    _errorMessage = null;
-    notifyListeners();
-
-    // Build each selected catalog independently
-    final allMissingIds = <String>{};
-
-    for (var i = 0; i < _selectedCatalogs.length; i++) {
-      final catalog = _selectedCatalogs[i];
-      final catalogKey = catalog.rootId ?? 'catalog_$i';
-
-      // Skip if already built
-      if (_indexBundles.containsKey(catalogKey)) continue;
-
-      _statusMessage = 'Building catalog ${i + 1}/${_selectedCatalogs.length}...';
-      notifyListeners();
-
-      try {
-        final acquireService = AcquireService(
-          storage: AcquireStorage(appDataRoot: _appDataRoot),
-        );
-
-        final rawBundle = await acquireService.buildBundle(
-          gameSystemBytes: _gameSystemFile!.bytes,
-          gameSystemExternalFileName: _gameSystemFile!.fileName,
-          primaryCatalogBytes: catalog.bytes,
-          primaryCatalogExternalFileName: catalog.fileName,
-          requestDependencyBytes: _requestDependencyBytes,
-          source: _sourceLocator ?? _defaultSourceLocator(),
-        );
-
-        _rawBundles[catalogKey] = rawBundle;
-        await _runPipeline(rawBundle, catalogKey);
-      } on AcquireFailure catch (e) {
-        if (e.missingTargetIds.isNotEmpty) {
-          allMissingIds.addAll(e.missingTargetIds);
-        } else {
-          _status = ImportStatus.failed;
-          _errorMessage = 'Catalog ${catalog.fileName}: ${e.message}';
-          _statusMessage = null;
-          notifyListeners();
-          return;
-        }
-      } catch (e) {
-        _status = ImportStatus.failed;
-        _errorMessage = 'Catalog ${catalog.fileName}: $e';
-        _statusMessage = null;
-        notifyListeners();
-        return;
-      }
-    }
-
-    // If any missing dependencies, transition to resolution
-    if (allMissingIds.isNotEmpty) {
-      _missingTargetIds = List.unmodifiable(allMissingIds.toList()..sort());
-      _status = ImportStatus.resolvingDeps;
-      _statusMessage =
-          'Finding dependencies... (0/${_missingTargetIds.length})';
-      notifyListeners();
-      return;
-    }
-
-    // All catalogs built successfully
-    if (_indexBundles.length == _selectedCatalogs.length) {
-      _status = ImportStatus.success;
-      _statusMessage = null;
-      notifyListeners();
-      await _saveSession();
-    }
-  }
-
-  /// Resolves missing dependencies using BSData resolver.
-  ///
-  /// After resolution, retries build.
-  /// On rate limit errors, transitions to resolvingDeps with error info.
-  Future<void> resolveDependencies() async {
-    if (_missingTargetIds.isEmpty) return;
-    if (_sourceLocator == null) {
-      _errorMessage = 'No source locator configured for BSData resolution.';
-      _status = ImportStatus.failed;
-      notifyListeners();
-      return;
-    }
-
-    _status = ImportStatus.resolvingDeps;
-    _resolvedCount = 0;
-    _resolverError = null;
-    notifyListeners();
-
-    try {
-      for (final targetId in _missingTargetIds) {
-        if (_resolvedDependencies.containsKey(targetId)) {
-          _resolvedCount++;
-          _statusMessage =
-              'Finding dependencies... ($_resolvedCount/${_missingTargetIds.length})';
-          notifyListeners();
-          continue;
-        }
-
-        final bytes = await _bsdResolver.fetchCatalogBytes(
-          sourceLocator: _sourceLocator!,
-          targetId: targetId,
-        );
-
-        // Check for rate limit or other errors
-        if (_bsdResolver.lastError != null) {
-          _resolverError = _bsdResolver.lastError;
-          _statusMessage = null;
-          // Stay in resolvingDeps status so user can add token or manual deps
-          notifyListeners();
-          return;
-        }
-
-        if (bytes != null) {
-          _resolvedDependencies[targetId] = bytes;
-          _resolvedCount++;
-          _statusMessage =
-              'Finding dependencies... ($_resolvedCount/${_missingTargetIds.length})';
-          notifyListeners();
-        }
-      }
-
-      // Check if all dependencies were resolved
-      if (allDependenciesResolved) {
-        // Retry build with resolved dependencies
-        _missingTargetIds = const [];
-        await attemptBuild();
-      } else {
-        // Some dependencies couldn't be found
-        _statusMessage = null;
-        notifyListeners();
-      }
-    } catch (e) {
-      _status = ImportStatus.failed;
-      _errorMessage = 'Failed to resolve dependencies: $e';
-      _statusMessage = null;
-      notifyListeners();
-    }
-  }
-
-  /// Manually provide bytes for a missing dependency.
-  void provideManualDependency(String targetId, Uint8List bytes) {
-    _resolvedDependencies[targetId] = bytes;
-    _resolvedCount = _resolvedDependencies.length;
-    _statusMessage =
-        'Finding dependencies... ($_resolvedCount/${_missingTargetIds.length})';
-    notifyListeners();
-  }
-
-  /// Check if all missing dependencies have been resolved.
-  bool get allDependenciesResolved {
-    return _missingTargetIds
-        .every((id) => _resolvedDependencies.containsKey(id));
-  }
-
-  /// Retry build after manual dependency resolution.
-  Future<void> retryBuildWithResolvedDeps() async {
-    if (!allDependenciesResolved) {
-      _errorMessage = 'Not all dependencies have been resolved.';
-      notifyListeners();
-      return;
-    }
-
-    _missingTargetIds = const [];
-    await attemptBuild();
   }
 
   // --- Private Methods ---
@@ -1992,49 +1100,6 @@ class ImportSessionController extends ChangeNotifier {
 
     // Not in cache, will be requested during resolution phase
     return null;
-  }
-
-  Future<void> _runPipeline(RawPackBundle rawBundle, String catalogKey) async {
-    _status = ImportStatus.building;
-    _statusMessage = 'Parsing files...';
-    notifyListeners();
-
-    // M2: Parse
-    final parseService = ParseService();
-    final parsedBundle = await parseService.parseBundle(rawBundle: rawBundle);
-
-    _statusMessage = 'Wrapping nodes...';
-    notifyListeners();
-
-    // M3: Wrap
-    final wrapService = WrapService();
-    final wrappedBundle = await wrapService.wrapBundle(parsedBundle: parsedBundle);
-
-    _statusMessage = 'Linking references...';
-    notifyListeners();
-
-    // M4: Link
-    final linkService = LinkService();
-    final linkedBundle = await linkService.linkBundle(wrappedBundle: wrappedBundle);
-
-    _statusMessage = 'Binding entities...';
-    notifyListeners();
-
-    // M5: Bind
-    final bindService = BindService();
-    final boundBundle = await bindService.bindBundle(linkedBundle: linkedBundle);
-    _boundBundles[catalogKey] = boundBundle;
-
-    _statusMessage = 'Building search index...';
-    notifyListeners();
-
-    // M9: Index
-    final indexService = IndexService();
-    final indexBundle = indexService.buildIndex(boundBundle);
-    _indexBundles[catalogKey] = indexBundle;
-
-    // Note: Don't set success status here - let attemptBuild handle it
-    // after all catalogs are built
   }
 
   /// Runs the M2-M9 pipeline on a raw bundle and returns the IndexBundle.
@@ -2068,97 +1133,6 @@ class ImportSessionController extends ChangeNotifier {
   }
 
   // --- Session Persistence Methods ---
-
-  /// Reloads the last persisted session.
-  ///
-  /// Reads files from their persisted paths and attempts build.
-  Future<void> reloadLastSession() async {
-    if (_persistedSession == null) {
-      _errorMessage = 'No persisted session available.';
-      _status = ImportStatus.failed;
-      notifyListeners();
-      return;
-    }
-
-    _status = ImportStatus.preparing;
-    _statusMessage = 'Loading files from last session...';
-    notifyListeners();
-
-    try {
-      // Read game system file
-      final gsFile = File(_persistedSession!.gameSystemPath);
-      if (!await gsFile.exists()) {
-        throw Exception('Game system file no longer exists');
-      }
-      final gsBytes = await gsFile.readAsBytes();
-
-      // Read all selected catalog files
-      final loadedCatalogs = <SelectedFile>[];
-      for (final persistedCatalog in _persistedSession!.selectedCatalogs) {
-        final catFile = File(persistedCatalog.path);
-        if (!await catFile.exists()) {
-          throw Exception(
-              'Catalog file no longer exists: ${persistedCatalog.path}');
-        }
-        final catBytes = await catFile.readAsBytes();
-        loadedCatalogs.add(SelectedFile(
-          fileName: catFile.uri.pathSegments.last,
-          bytes: catBytes,
-          filePath: persistedCatalog.path,
-          rootId: persistedCatalog.rootId,
-        ));
-      }
-
-      // Set files
-      _gameSystemFile = SelectedFile(
-        fileName: gsFile.uri.pathSegments.last,
-        bytes: gsBytes,
-        filePath: _persistedSession!.gameSystemPath,
-      );
-      _selectedCatalogs = List.unmodifiable(loadedCatalogs);
-
-      // Set source locator if available. Prefer persisted sourceKey (Phase
-      // 11E) over URL-derived key (legacy).
-      if (_persistedSession!.repoUrl != null &&
-          _persistedSession!.repoUrl!.isNotEmpty) {
-        final persistedKey = _persistedSession!.sourceKey;
-        final String sourceKey;
-        if (persistedKey != null && persistedKey.isNotEmpty) {
-          sourceKey = persistedKey;
-        } else {
-          final uri = Uri.tryParse(_persistedSession!.repoUrl!);
-          sourceKey = (uri != null && uri.pathSegments.length >= 2)
-              ? '${uri.pathSegments[0]}_${uri.pathSegments[1]}'
-              : 'unknown';
-        }
-        _sourceLocator = SourceLocator(
-          sourceKey: sourceKey,
-          sourceUrl: _persistedSession!.repoUrl!,
-          branch: _persistedSession!.branch,
-        );
-      }
-
-      // Pre-load dependency bytes from persisted paths
-      for (final entry in _persistedSession!.dependencyPaths.entries) {
-        final depFile = File(entry.value);
-        if (await depFile.exists()) {
-          _resolvedDependencies[entry.key] = await depFile.readAsBytes();
-        }
-      }
-
-      // Clear persisted session flag since we're loading
-      _hasPersistedSession = false;
-      notifyListeners();
-
-      // Attempt build
-      await attemptBuild();
-    } catch (e) {
-      _status = ImportStatus.failed;
-      _errorMessage = 'Failed to reload session: $e';
-      _statusMessage = null;
-      notifyListeners();
-    }
-  }
 
   /// Saves the current session for later reload.
   ///
@@ -2210,18 +1184,6 @@ class ImportSessionController extends ChangeNotifier {
           factionDisplayName: slot.catalogName,
           primaryCatRepoPath: slot.catalogPath,
         ));
-      }
-    }
-
-    // Fall back to legacy _selectedCatalogs if no per-slot data.
-    if (persistedCatalogs.isEmpty) {
-      for (final catalog in _selectedCatalogs) {
-        if (catalog.filePath != null) {
-          persistedCatalogs.add(PersistedCatalog(
-            path: catalog.filePath!,
-            rootId: catalog.rootId,
-          ));
-        }
       }
     }
 
