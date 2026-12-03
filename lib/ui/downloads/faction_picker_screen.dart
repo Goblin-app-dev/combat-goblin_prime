@@ -5,31 +5,25 @@ import 'package:combat_goblin_prime/ui/import/import_session_provider.dart';
 
 /// Screen for selecting a faction to load into a catalog slot.
 ///
-/// Shows a searchable list of [FactionOption]s derived from the repo tree.
+/// Shows a searchable list of [FactionOption]s from the Wahapedia cache.
 ///
 /// **Highlight-and-replace model**: the currently loaded faction (if any) is
 /// highlighted with a check mark. Tapping a different faction immediately
-/// replaces the slot — no second confirmation required. "Clear" is available
-/// as a separate action in the AppBar.
+/// replaces the slot. "Clear" is available as a separate action in the AppBar.
 class FactionPickerScreen extends StatefulWidget {
   /// Index of the slot this picker is acting on.
   final int slotIndex;
 
-  /// Factions derived from the current repo tree.
+  /// Factions available in the Wahapedia cache.
   final List<FactionOption> factions;
 
-  /// Source locator for the current repository.
-  final SourceLocator locator;
-
-  /// Primary catalog path of the currently loaded faction (for highlight).
-  /// Null if the slot is empty.
+  /// Faction ID of the currently loaded faction (for highlight). Null if empty.
   final String? currentFactionPath;
 
   const FactionPickerScreen({
     super.key,
     required this.slotIndex,
     required this.factions,
-    required this.locator,
     this.currentFactionPath,
   });
 
@@ -62,11 +56,7 @@ class _FactionPickerScreenState extends State<FactionPickerScreen> {
     if (_loading) return;
     setState(() => _loading = true);
     final controller = ImportSessionProvider.of(context);
-    await controller.loadFactionIntoSlot(
-      widget.slotIndex,
-      faction,
-      widget.locator,
-    );
+    await controller.loadWahapediaFaction(widget.slotIndex, faction.factionId);
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -119,7 +109,7 @@ class _FactionPickerScreenState extends State<FactionPickerScreen> {
                     itemBuilder: (context, index) {
                       final faction = displayed[index];
                       final isCurrent =
-                          faction.primaryPath == widget.currentFactionPath;
+                          faction.factionId == widget.currentFactionPath;
                       return ListTile(
                         leading: isCurrent
                             ? const Icon(
@@ -128,12 +118,6 @@ class _FactionPickerScreenState extends State<FactionPickerScreen> {
                               )
                             : const Icon(Icons.circle_outlined),
                         title: Text(faction.displayName),
-                        subtitle: faction.libraryPaths.isNotEmpty
-                            ? const Text(
-                                '+ shared data',
-                                style: TextStyle(fontSize: 11),
-                              )
-                            : null,
                         selected: isCurrent,
                         enabled: !_loading,
                         onTap: () => _pick(faction),

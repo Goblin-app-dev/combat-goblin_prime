@@ -68,8 +68,9 @@ class IndexBundle {
   /// Issues detected during indexing.
   final List<IndexDiagnostic> diagnostics;
 
-  /// Reference to M5 input (immutable).
-  final BoundPackBundle boundBundle;
+  /// Reference to M5 input (immutable). Null when IndexBundle was built from a
+  /// non-BSD source (e.g. Wahapedia import) that bypasses the M5 pipeline.
+  final BoundPackBundle? boundBundle;
 
   // Internal lookup indices (built on construction)
   final Map<String, UnitDoc> _unitByDocId;
@@ -88,7 +89,7 @@ class IndexBundle {
     required this.keywordToUnitDocIds,
     required this.characteristicNameToDocIds,
     required this.diagnostics,
-    required this.boundBundle,
+    this.boundBundle,
   })  : _unitByDocId = {for (final u in units) u.docId: u},
         _weaponByDocId = {for (final w in weapons) w.docId: w},
         _ruleByDocId = {for (final r in rules) r.docId: r};
