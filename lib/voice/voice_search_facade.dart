@@ -78,6 +78,7 @@ class VoiceSearchFacade {
       slotBundles: slotBundles,
       intent: parsed.intent,
       originalQuery: query,
+      specificStat: parsed.specificStat,
     );
 
     return VoiceSearchResponse(

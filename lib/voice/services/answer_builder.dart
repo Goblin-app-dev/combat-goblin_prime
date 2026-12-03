@@ -21,16 +21,19 @@ class AnswerBuilder {
   /// Builds a spoken answer for [entities] found in [slotBundles].
   ///
   /// [originalQuery] is used for the "no results" message only.
+  /// [specificStat] restricts a stats query to one stat suffix (e.g. 'T').
   String build({
     required List<SpokenEntity> entities,
     required Map<String, IndexBundle> slotBundles,
     required QueryIntent intent,
     required String originalQuery,
+    String? specificStat,
   }) {
     if (entities.isEmpty) return 'No results for "$originalQuery".';
 
     if (entities.length == 1) {
-      return _buildSingleAnswer(entities.first, slotBundles, intent);
+      return _buildSingleAnswer(entities.first, slotBundles, intent,
+          specificStat: specificStat);
     }
 
     if (entities.length <= 5) {
@@ -46,8 +49,9 @@ class AnswerBuilder {
   String _buildSingleAnswer(
     SpokenEntity entity,
     Map<String, IndexBundle> slotBundles,
-    QueryIntent intent,
-  ) {
+    QueryIntent intent, {
+    String? specificStat,
+  }) {
     final bundle = slotBundles[entity.slotId];
     if (bundle == null) return 'Found ${entity.displayName}.';
 
@@ -57,7 +61,7 @@ class AnswerBuilder {
       case SearchDocType.unit:
         final unit = bundle.unitByDocId(variant.docId);
         if (unit == null) return 'Found ${entity.displayName}.';
-        return _answerUnit(unit, bundle, intent);
+        return _answerUnit(unit, bundle, intent, specificStat: specificStat);
 
       case SearchDocType.weapon:
         final weapon = bundle.weaponByDocId(variant.docId);
@@ -71,9 +75,14 @@ class AnswerBuilder {
     }
   }
 
-  String _answerUnit(UnitDoc unit, IndexBundle bundle, QueryIntent intent) {
+  String _answerUnit(UnitDoc unit, IndexBundle bundle, QueryIntent intent,
+      {String? specificStat}) {
     switch (intent) {
       case QueryIntent.stats:
+        if (specificStat != null) {
+          return StatFormatter.formatSingleStat(
+              unit.name, unit.characteristics, specificStat);
+        }
         return StatFormatter.formatStatBlock(unit.name, unit.characteristics);
 
       case QueryIntent.weapons:

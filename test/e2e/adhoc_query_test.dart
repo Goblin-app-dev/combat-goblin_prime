@@ -57,5 +57,18 @@ void main() {
       query('Wraithknight');
       query('Hive Tyrant');
     }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('single-stat queries', () {
+      query('what is the toughness of Carnifexes');
+      query('what is the movement of Mephiston');
+      query('wounds of Necron Warriors');
+      query('save of Carnifex');
+      query('leadership of Intercessor Squad');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('single-ability returns description', () {
+      query('Necron Warriors abilities');
+      query('Assault Intercessor Squad abilities');
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 }

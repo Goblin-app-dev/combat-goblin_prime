@@ -85,6 +85,41 @@ class StatFormatter {
     return result;
   }
 
+  /// Returns a spoken answer for one specific stat of a unit.
+  ///
+  /// [statSuffix] is a canonical suffix key (e.g. 'T', 'M', 'Sv').
+  /// Multi-model units report the value for each model that has it.
+  static String formatSingleStat(
+      String unitName, List<IndexedCharacteristic> chars, String statSuffix) {
+    final label = _statLabels[statSuffix] ?? statSuffix;
+    final byModel = groupByModel(chars);
+    if (byModel.isEmpty) return 'No stats available for $unitName.';
+
+    // Collect the raw value per model from chars directly.
+    final modelValues = <String, String>{};
+    for (final c in chars) {
+      if (c.name == statSuffix) {
+        modelValues[''] = formatValue(c.valueText);
+      } else if (c.name.endsWith(' $statSuffix')) {
+        final model = c.name.substring(0, c.name.length - statSuffix.length - 1);
+        modelValues[model] = formatValue(c.valueText);
+      }
+    }
+
+    if (modelValues.isEmpty) return '$unitName has no $label stat.';
+
+    if (modelValues.length == 1) {
+      final val = modelValues.values.first;
+      return '$unitName: $label $val.';
+    }
+
+    final parts = modelValues.entries.map((e) {
+      final model = e.key.isEmpty ? unitName : e.key;
+      return '$model $label ${e.value}';
+    }).join(', ');
+    return '$parts.';
+  }
+
   /// Returns a fully spoken stat block for a unit.
   ///
   /// Single model: "Movement 6 inches, Toughness 5, Save 3 plus, 2 Wounds..."

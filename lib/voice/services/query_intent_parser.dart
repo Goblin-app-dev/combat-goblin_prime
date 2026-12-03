@@ -37,10 +37,26 @@ class QueryIntentParser {
     'leadership',
     'oc',
     'objective control',
+    'invulnerable save',
+    'invulnerable',
     'points',
     'cost',
     'profile',
     'characteristics',
+  };
+
+  /// Maps a single-stat qualifier to its stat suffix key (e.g. 'toughness' → 'T').
+  /// Qualifiers that mean "all stats" (stats/profile/etc.) are absent from this map.
+  static const _singleStatMap = {
+    'toughness': 'T',
+    'movement': 'M',
+    'save': 'Sv',
+    'wounds': 'W',
+    'leadership': 'Ld',
+    'oc': 'OC',
+    'objective control': 'OC',
+    'invulnerable save': 'Inv',
+    'invulnerable': 'Inv',
   };
 
   static const _weaponsQualifiers = {
@@ -94,6 +110,7 @@ class QueryIntentParser {
     ]..sort((a, b) => b.length.compareTo(a.length));
 
     QueryIntent intent = QueryIntent.general;
+    String? matchedQualifier;
 
     // Pattern A: "[qualifier] for/of [entity]" — qualifier at start.
     // e.g. "stats for Carnifex", "abilities of Hive Tyrant"
@@ -104,6 +121,7 @@ class QueryIntentParser {
           final candidate = text.substring(prefix.length).trim();
           if (candidate.isEmpty) continue;
           intent = _intentFor(q);
+          matchedQualifier = q;
           text = candidate;
           break;
         }
@@ -119,16 +137,21 @@ class QueryIntentParser {
           final candidate = text.substring(0, text.length - q.length - 1).trim();
           if (candidate.isEmpty) break; // Don't strip if nothing remains.
           intent = _intentFor(q);
+          matchedQualifier = q;
           text = candidate;
           break;
         }
       }
     }
 
-    // Restore original capitalisation from rawQuery by finding the matched
-    // substring — simple approach: return entity query in lowercase (M10
-    // normalises anyway).
-    return ParsedQuery(entityQuery: text.trim(), intent: intent);
+    final specificStat =
+        intent == QueryIntent.stats ? _singleStatMap[matchedQualifier] : null;
+
+    return ParsedQuery(
+      entityQuery: text.trim(),
+      intent: intent,
+      specificStat: specificStat,
+    );
   }
 
   QueryIntent _intentFor(String qualifier) {
@@ -143,5 +166,14 @@ class QueryIntentParser {
 class ParsedQuery {
   final String entityQuery;
   final QueryIntent intent;
-  const ParsedQuery({required this.entityQuery, required this.intent});
+
+  /// Non-null when the query asks for one specific stat (e.g. 'T' for toughness).
+  /// Null means return the full stat block.
+  final String? specificStat;
+
+  const ParsedQuery({
+    required this.entityQuery,
+    required this.intent,
+    this.specificStat,
+  });
 }
