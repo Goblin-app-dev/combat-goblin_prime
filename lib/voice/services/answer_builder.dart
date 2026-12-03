@@ -92,9 +92,9 @@ class AnswerBuilder {
             .whereType<RuleDoc>()
             .toList();
         if (rules.isEmpty) return '${unit.name} has no ability data.';
+        if (rules.length == 1) return _answerRule(rules.first);
         final names = rules.map((r) => r.name).join(', ');
-        return '${unit.name} has ${rules.length} '
-            '${rules.length == 1 ? "ability" : "abilities"}: $names. '
+        return '${unit.name} has ${rules.length} abilities: $names. '
             'Say an ability name for the full description.';
 
       case QueryIntent.general:
