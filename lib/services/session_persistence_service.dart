@@ -184,12 +184,16 @@ class PersistedSession {
 
   /// Checks if the persisted files still exist.
   Future<bool> validatePaths() async {
-    final gsExists = await File(gameSystemPath).exists();
-    if (!gsExists) return false;
+    // Wahapedia sessions use a sentinel game system path, not a real file.
+    // Skip the file-existence check; the cache validates itself at load time.
+    if (gameSystemPath != 'wahapedia') {
+      final gsExists = await File(gameSystemPath).exists();
+      if (!gsExists) return false;
 
-    for (final catalog in selectedCatalogs) {
-      final catExists = await File(catalog.path).exists();
-      if (!catExists) return false;
+      for (final catalog in selectedCatalogs) {
+        final catExists = await File(catalog.path).exists();
+        if (!catExists) return false;
+      }
     }
     return true;
   }

@@ -61,20 +61,14 @@ class _CombatGoblinAppState extends State<CombatGoblinApp> {
   void _seedIfEmpty() {
     _importController.cachedFactionNames().then((names) {
       if (names.isEmpty) {
-        _importController.refreshWahapediaData().catchError(
-          (Object e) {
-            // Network unavailable or fetch failed — user sees CTA in Downloads.
-            debugPrint('[CombatGoblin] Background seed failed: $e');
-          },
-          test: (e) => e is Exception,
-        );
+        _importController.refreshWahapediaData().catchError((Object e) {
+          // Network unavailable or fetch failed — user sees CTA in Downloads.
+          debugPrint('[CombatGoblin] Background seed failed: $e');
+        });
       }
-    }).catchError(
-      (Object e) {
-        debugPrint('[CombatGoblin] Cache read failed during seed check: $e');
-      },
-      test: (e) => e is Exception,
-    );
+    }).catchError((Object e) {
+      debugPrint('[CombatGoblin] Cache read failed during seed check: $e');
+    });
   }
 
   @override
