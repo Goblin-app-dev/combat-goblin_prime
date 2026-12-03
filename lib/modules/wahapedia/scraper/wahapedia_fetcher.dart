@@ -28,18 +28,15 @@ class WahapediaFetcher {
   ///
   /// Throws [WahapediaFetchException] if any file cannot be downloaded.
   Future<FetchedCsvSet> fetchAll() async {
-    final results = <String, String>{};
-    for (final file in _files) {
-      results[file] = await _fetchFile(file);
-    }
+    final bodies = await Future.wait(_files.map(_fetchFile));
     return FetchedCsvSet(
-      factionsCsv: results['Factions.csv']!,
-      datasheetsCsv: results['Datasheets.csv']!,
-      modelsCsv: results['Datasheets_models.csv']!,
-      wargearCsv: results['Datasheets_wargear.csv']!,
-      keywordsCsv: results['Datasheets_keywords.csv']!,
-      costsCsv: results['Datasheets_models_cost.csv']!,
-      abilitiesCsv: results['Datasheets_abilities.csv']!,
+      factionsCsv: bodies[0],
+      datasheetsCsv: bodies[1],
+      modelsCsv: bodies[2],
+      wargearCsv: bodies[3],
+      keywordsCsv: bodies[4],
+      costsCsv: bodies[5],
+      abilitiesCsv: bodies[6],
     );
   }
 

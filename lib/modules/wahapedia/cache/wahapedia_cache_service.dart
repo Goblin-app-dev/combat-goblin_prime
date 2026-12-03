@@ -36,20 +36,24 @@ class WahapediaCacheService {
     final dir = Directory(_cacheDirPath);
     await dir.create(recursive: true);
 
+    // Write faction files first so they are on disk before meta confirms them.
     for (final faction in factions) {
       final json = _factionToJson(faction);
       await File(_factionPath(faction.factionId))
           .writeAsString(jsonEncode(json), flush: true);
     }
 
-    await File(_metaPath).writeAsString(
-      jsonEncode({
-        'schemaVersion': _schemaVersion,
-        'savedAt': DateTime.now().toIso8601String(),
-        'factionIds': factions.map((f) => f.factionId).toList(),
-      }),
-      flush: true,
-    );
+    // Write meta atomically via a temp file so a mid-write crash leaves the
+    // previous meta intact rather than a truncated file that invalidates the
+    // already-written faction files.
+    final metaContent = jsonEncode({
+      'schemaVersion': _schemaVersion,
+      'savedAt': DateTime.now().toIso8601String(),
+      'factionIds': factions.map((f) => f.factionId).toList(),
+    });
+    final tmp = File('${_metaPath}.tmp');
+    await tmp.writeAsString(metaContent, flush: true);
+    await tmp.rename(_metaPath);
   }
 
   // --- Read ---
