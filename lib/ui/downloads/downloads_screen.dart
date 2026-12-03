@@ -21,12 +21,32 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   List<FactionOption>? _factions; // null = loading, [] = cache empty
   bool _refreshing = false;
   String? _refreshError;
+  ImportSessionController? _controller;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Load once; subsequent controller changes rebuild via AnimatedBuilder.
+    final controller = ImportSessionProvider.of(context);
+    if (_controller != controller) {
+      _controller?.removeListener(_onControllerChanged);
+      _controller = controller;
+      _controller!.addListener(_onControllerChanged);
+    }
     if (_factions == null && !_refreshing) {
+      _loadFactions();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  /// Called whenever the controller notifies (e.g. after a background seed).
+  /// Reloads the faction list if it is empty so the screen updates automatically.
+  void _onControllerChanged() {
+    if (!_refreshing && (_factions == null || _factions!.isEmpty)) {
       _loadFactions();
     }
   }

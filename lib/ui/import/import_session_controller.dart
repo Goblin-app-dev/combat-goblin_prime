@@ -502,6 +502,7 @@ class ImportSessionController extends ChangeNotifier {
   Future<void> refreshWahapediaData() async {
     if (_wahapediaService == null) return;
     await _wahapediaService!.fetchAndCache();
+    notifyListeners();
   }
 
   /// Returns faction names currently available in the Wahapedia cache.
