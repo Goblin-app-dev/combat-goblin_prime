@@ -4,6 +4,8 @@ import 'package:combat_goblin_prime/services/multi_pack_search_service.dart';
 
 import 'models/spoken_entity.dart';
 import 'models/voice_search_response.dart';
+import 'services/answer_builder.dart';
+import 'services/query_intent_parser.dart';
 import 'services/search_result_grouper.dart';
 
 /// App-layer voice search entrypoint.
@@ -16,11 +18,14 @@ import 'services/search_result_grouper.dart';
 /// (e.g. 'slot_0' before 'slot_1').
 ///
 /// Returns a [VoiceSearchResponse] with deterministically grouped and
-/// ordered [SpokenEntity] results.
+/// ordered [SpokenEntity] results, and a [VoiceSearchResponse.spokenSummary]
+/// that is a real spoken answer (stats / weapons / abilities / general).
 class VoiceSearchFacade {
   final _search = StructuredSearchService();
   final _multiPackService = MultiPackSearchService();
   final _grouper = const SearchResultGrouper();
+  final _intentParser = QueryIntentParser();
+  final _answerBuilder = const AnswerBuilder();
 
   /// Search [slotBundles] for [query], grouping results by canonicalKey
   /// per slot.
@@ -36,6 +41,11 @@ class VoiceSearchFacade {
       return VoiceSearchResponse.empty;
     }
 
+    // Parse intent and strip qualifiers before M10 sees the query.
+    final parsed = _intentParser.parse(query);
+    final searchQuery =
+        parsed.entityQuery.isNotEmpty ? parsed.entityQuery : query;
+
     final allEntities = <SpokenEntity>[];
     final allDiagnostics = <SearchDiagnostic>[];
 
@@ -46,7 +56,8 @@ class VoiceSearchFacade {
       final bundle = slotBundles[slotId]!;
       final result = _search.search(
         bundle,
-        SearchRequest(text: query, limit: limit, sort: SearchSort.relevance),
+        SearchRequest(
+            text: searchQuery, limit: limit, sort: SearchSort.relevance),
       );
       allDiagnostics.addAll(result.diagnostics);
       allEntities.addAll(_grouper.group(slotId, result.hits));
@@ -62,10 +73,17 @@ class VoiceSearchFacade {
           .compareTo(b.variants.first.tieBreakKey);
     });
 
+    final answer = _answerBuilder.build(
+      entities: allEntities,
+      slotBundles: slotBundles,
+      intent: parsed.intent,
+      originalQuery: query,
+    );
+
     return VoiceSearchResponse(
       entities: List.unmodifiable(allEntities),
       diagnostics: List.unmodifiable(allDiagnostics),
-      spokenSummary: _buildSummary(allEntities, query),
+      spokenSummary: answer,
     );
   }
 
@@ -76,20 +94,5 @@ class VoiceSearchFacade {
     int limit = 8,
   }) {
     return _multiPackService.suggest(slotBundles, prefix, limit: limit);
-  }
-
-  /// Pure function — no timestamps, no randomness.
-  String _buildSummary(List<SpokenEntity> entities, String query) {
-    if (entities.isEmpty) return 'No results for "$query".';
-    final totalVariants =
-        entities.fold<int>(0, (s, e) => s + e.variants.length);
-    if (entities.length == 1) {
-      final e = entities.first;
-      if (e.variants.length > 1) {
-        return 'Found ${e.variants.length} variants of "${e.displayName}". Say "next" to cycle.';
-      }
-      return 'Found "${e.displayName}".';
-    }
-    return 'Found $totalVariants results across ${entities.length} groups for "$query".';
   }
 }
