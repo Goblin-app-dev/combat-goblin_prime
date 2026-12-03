@@ -663,6 +663,12 @@ class ImportSessionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  @override
+  void dispose() {
+    _wahapediaService?.dispose();
+    super.dispose();
+  }
+
   // --- Private helpers ---
 
   // Retained for compat; not used in Wahapedia path.
