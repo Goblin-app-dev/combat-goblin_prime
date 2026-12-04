@@ -9,6 +9,43 @@ import 'ui/app_shell.dart';
 import 'ui/import/import_session_controller.dart';
 import 'ui/import/import_session_provider.dart';
 
+// Linux Mint sage green anchor; brass tertiary as split-complementary accent.
+// Surfaces use olive-tinted near-blacks to match the grimdark 40K aesthetic
+// (same logic as Dawn of War / Space Marine 2 dark UI).
+const _seedGreen = Color(0xFF87A556);
+const _brassAccent = Color(0xFFC4973B);
+
+ThemeData _buildDarkTheme() {
+  final base = ColorScheme.fromSeed(
+    seedColor: _seedGreen,
+    brightness: Brightness.dark,
+  );
+  final cs = base.copyWith(
+    surface: const Color(0xFF1C2018),
+    surfaceContainerLowest: const Color(0xFF12140F),
+    surfaceContainerLow: const Color(0xFF1C2018),
+    surfaceContainer: const Color(0xFF262C22),
+    surfaceContainerHigh: const Color(0xFF303728),
+    surfaceContainerHighest: const Color(0xFF3A4034),
+    tertiary: _brassAccent,
+    onTertiary: const Color(0xFF12140F),
+    tertiaryContainer: const Color(0xFF3D2E0A),
+    onTertiaryContainer: const Color(0xFFF5CF85),
+  );
+  return ThemeData(colorScheme: cs, useMaterial3: true);
+}
+
+ThemeData _buildLightTheme() {
+  final base = ColorScheme.fromSeed(seedColor: _seedGreen);
+  final cs = base.copyWith(
+    tertiary: _brassAccent,
+    onTertiary: Colors.white,
+    tertiaryContainer: const Color(0xFFFFF0CC),
+    onTertiaryContainer: const Color(0xFF3D2E0A),
+  );
+  return ThemeData(colorScheme: cs, useMaterial3: true);
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final supportDir = await getApplicationSupportDirectory();
@@ -83,10 +120,9 @@ class _CombatGoblinAppState extends State<CombatGoblinApp> {
       controller: _importController,
       child: MaterialApp(
         title: 'Combat Goblin',
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-          useMaterial3: true,
-        ),
+        theme: _buildLightTheme(),
+        darkTheme: _buildDarkTheme(),
+        themeMode: ThemeMode.system,
         home: const AppShell(),
       ),
     );

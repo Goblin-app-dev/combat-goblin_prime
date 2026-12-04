@@ -587,6 +587,7 @@ class _HomeScreenState extends State<HomeScreen> {
               // Read-only display panel. Rebuilds on voice state changes;
               // no text input, no cursor, no keyboard.
               Expanded(
+                flex: 2,
                 child: RepaintBoundary(
                   child: ListenableBuilder(
                     listenable: _voiceController.state,
@@ -595,9 +596,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-              // Large centered toggle button — the only interaction surface.
+              // Large centered toggle button — placed at ~1/3 from screen
+              // bottom (thumb zone on a one-handed Android grip). The Spacer
+              // below holds flex: 1 so the button sits at the 2/3 mark of
+              // the available column height.
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
                 child: RepaintBoundary(
                   child: _VoiceToggleButton(
                     controller: _voiceController,
@@ -605,6 +609,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+              const Spacer(),
             ],
           ),
         ),
@@ -829,6 +834,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
+        _buildAskAgainHint(),
       ],
     );
   }
@@ -862,20 +868,42 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// noMatch — coordinator returned no entities.
   Widget _buildNoMatchBody(String _) {
-    return Center(
-      child: _buildConversationHeader(
-        userText: _lastTranscript ?? '\u2026',
-        goblinText: "I couldn't find that unit.",
-      ),
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _buildConversationHeader(
+          userText: _lastTranscript ?? '\u2026',
+          goblinText: "I couldn't find that unit.",
+        ),
+        _buildAskAgainHint(),
+      ],
     );
   }
 
   /// error — coordinator or search threw an unexpected exception.
   Widget _buildErrorBody(String _) {
-    return Center(
-      child: _buildConversationHeader(
-        userText: _lastTranscript ?? '\u2026',
-        goblinText: 'Something went wrong.',
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _buildConversationHeader(
+          userText: _lastTranscript ?? '\u2026',
+          goblinText: 'Something went wrong.',
+        ),
+        _buildAskAgainHint(),
+      ],
+    );
+  }
+
+  Widget _buildAskAgainHint() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 4),
+      child: Text(
+        'Tap the button to ask again',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 11,
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
+        ),
       ),
     );
   }
