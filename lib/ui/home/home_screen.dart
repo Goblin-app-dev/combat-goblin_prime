@@ -696,9 +696,9 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.inventory_2_outlined, size: 64, color: Colors.grey.shade400),
-          const SizedBox(height: 16),
-          const Text('No catalogs loaded'),
+          Image.asset('assets/images/goblin_mascot.png', height: 160),
+          const SizedBox(height: 12),
+          const Text('No armies loaded'),
           const SizedBox(height: 8),
           TextButton.icon(
             onPressed: widget.onNavigateToDownloads,
@@ -729,8 +729,8 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.inventory_2_outlined, size: 64, color: Colors.grey),
-          const SizedBox(height: 16),
+          Image.asset('assets/images/goblin_mascot.png', height: 120),
+          const SizedBox(height: 12),
           if (gameSystemName != null) ...[
             Text(
               gameSystemName,

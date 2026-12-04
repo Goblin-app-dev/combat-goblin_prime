@@ -32,3 +32,4 @@ flutter:
   assets:
     - assets/voice/kws/
     - assets/voice/asr/
+    - assets/images/goblin_mascot.png
